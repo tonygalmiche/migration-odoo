@@ -1372,12 +1372,73 @@ Etape("Tableaux de bord, valeurs par défaut, contrôle (40 s)")
 # ir_ui_view_custom : 99 lignes en v14 = historique (une ligne par modification), Odoo n'affiche que la dernière de
 # chaque utilisateur => dernière version des 11 utilisateurs ; vue du tableau de bord (ref_id) : id de la v20
 # Éléments (<action name="id">) : action retrouvée par son identifiant externe (is_fromtome14 => is_fromtome20),
-# retirée si elle n'existe plus ; filtres, regroupements et mode de vue gardés tels quels ; attribut modifiers retiré
+# retirée si elle n'existe plus ; attribut modifiers retiré
+# Champs des regroupements, mesures et tris (context) contrôlés sur le modèle v20 : un seul champ absent fait planter
+# tout le tableau de bord en v20 (ex : is_enseigne_id, supprimé de is.stock.move.line.valorise dès la v14, remplacé
+# par enseigne) => champ renommé (champs_renommes) ou retiré ; domaine sur un champ absent => élément retiré
 import xml.etree.ElementTree as ET
+import ast
+champs_renommes = {'is.stock.move.line.valorise': {'is_enseigne_id':'enseigne'}}
 cr_src.execute("select d.module, d.name, d.res_id from ir_model_data d where d.model like 'ir.actions.%%'")
 xmlids_actions = {row['res_id']: (row['module'],row['name']) for row in cr_src.fetchall()}
 cr_dst.execute("select module, name, res_id from ir_model_data where model like 'ir.actions.%%'")
 actions_dst = {(row['module'],row['name']): row['res_id'] for row in cr_dst.fetchall()}
+cr_dst.execute("select id, res_model from ir_act_window")
+modeles_actions = {row['id']: row['res_model'] for row in cr_dst.fetchall()}
+cr_dst.execute("select model, name from ir_model_fields")
+champs_dst = {}
+for row in cr_dst.fetchall():
+    champs_dst.setdefault(row['model'],set()).add(row['name'])
+
+# Champ d'un regroupement ou d'une mesure (ex : date_done:month) : renommé si besoin, None s'il n'existe pas en v20
+def ChampTableauDeBord(modele,champ):
+    nom, sep, suffixe = champ.partition(':')
+    nom = champs_renommes.get(modele,{}).get(nom,nom)
+    if nom in ('__count','__count__') or nom in champs_dst.get(modele,()):
+        return nom+sep+suffixe
+    return None
+
+def ContexteTableauDeBord(login,titre,modele,contexte):
+    try:
+        ctx = ast.literal_eval(contexte)
+    except (ValueError,SyntaxError):
+        return contexte
+    if not isinstance(ctx,dict):
+        return contexte
+    modifie = False
+    for cle in ('group_by','col_group_by','pivot_row_groupby','pivot_column_groupby','pivot_measures','graph_groupbys','graph_measure','orderedBy'):
+        valeur = ctx.get(cle)
+        if not valeur:
+            continue
+        liste = valeur if isinstance(valeur,list) else [valeur]
+        nouvelle = []
+        for v in liste:
+            champ = v.get('name') if isinstance(v,dict) else v
+            nouveau = ChampTableauDeBord(modele,champ) if isinstance(champ,str) else champ
+            if nouveau is None:
+                print("Tableau de bord de %s : « %s » : %s %s absent en v20 => retiré"%(login,titre,cle,champ))
+            else:
+                if nouveau!=champ:
+                    print("Tableau de bord de %s : « %s » : %s %s => %s"%(login,titre,cle,champ,nouveau))
+                nouvelle.append(dict(v,name=nouveau) if isinstance(v,dict) else nouveau)
+        if nouvelle!=liste:
+            modifie = True
+            if isinstance(valeur,list):
+                ctx[cle] = nouvelle
+            elif nouvelle:
+                ctx[cle] = nouvelle[0]
+            else:
+                del ctx[cle]
+    return repr(ctx) if modifie else contexte
+
+# Domaine : champs absents en v20 (1er niveau de chaque condition), liste vide si domaine non lisible
+def ChampsAbsentsDomaine(modele,domaine):
+    try:
+        conditions = ast.literal_eval(domaine or '[]')
+    except (ValueError,SyntaxError):
+        return []
+    return [c[0] for c in conditions if isinstance(c,(list,tuple)) and len(c)==3 and isinstance(c[0],str)
+            and ChampTableauDeBord(modele,c[0].split('.')[0]) is None]
 vue_dst = ExternalId2Id(cr_dst,'board_my_dash_view',module='board',model='ir.ui.view')
 cr_dst.execute("delete from ir_ui_view_custom")
 cr_src.execute("""
@@ -1394,9 +1455,16 @@ for row in cr_src.fetchall():
             if xmlid:
                 xmlid = ({'is_fromtome14':'is_fromtome20'}.get(xmlid[0],xmlid[0]),xmlid[1])
             id20 = actions_dst.get(xmlid)
-            if id20:
+            modele = modeles_actions.get(id20)
+            absents = ChampsAbsentsDomaine(modele,action.get('domain')) if modele else []
+            if absents:
+                print("Tableau de bord de %s : « %s » retiré (domaine sur %s, absent en v20)"%(row['login'],action.get('string'),', '.join(absents)))
+                colonne.remove(action)
+            elif id20:
                 action.set('name',str(id20))
                 action.attrib.pop('modifiers',None)
+                if modele and action.get('context'):
+                    action.set('context',ContexteTableauDeBord(row['login'],action.get('string'),modele,action.get('context')))
             else:
                 print("Tableau de bord de %s : « %s » retiré (action %s, %s, absente en v20)"%(row['login'],action.get('string'),action.get('name'),xmlid))
                 colonne.remove(action)
