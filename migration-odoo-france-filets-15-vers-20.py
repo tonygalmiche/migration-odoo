@@ -160,6 +160,7 @@ for row in comptes:
     cr_dst.execute(SQL,[row['code'],not row['deprecated'],types[row['code']],row['id']])
     cr_dst.execute("insert into account_account_res_company_rel (account_account_id,res_company_id) values (%s,1)",[row['id']])
 cnx_dst.commit()
+parent_store_compute(cr_dst,cnx_dst,'account_account','parent_id') # hiérarchie des comptes (aucun parent : parent_path = id/) ; vide => lecture des comptes en erreur en v20
 
 # Groupes de taxes et taxes (15) ; lignes de répartition : invoice_tax_id / refund_tax_id => tax_id + document_type
 MigrationTable(db_src,db_dst,'account_tax_group',text2jsonb=True,default={'company_id':1})
