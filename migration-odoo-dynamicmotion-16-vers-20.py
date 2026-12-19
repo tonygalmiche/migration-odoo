@@ -798,6 +798,9 @@ MigrationTable(db_src,db_dst,'stock_putaway_rule',default={'sublocation':'no'})
 # Pas de lots en v16
 # Colis (11, tous livrés chez des clients) : stock_quant_package => stock_package (mêmes colonnes, package_use supprimé)
 MigrationTable(db_src,db_dst,'stock_quant_package','stock_package')
+# complete_name et parent_path (nouveaux, hiérarchie des colis) : colis sans parent => son nom et son id ; vide => lecture des colis en erreur en v20
+cr_dst.execute("update stock_package set complete_name=name, parent_path=id||'/'")
+cnx_dst.commit()
 # Quants (1 259 : 376 sur WH/Stock, 4 sur Stock DM universel, 2 sur DM/Stock, 1 sur DM/Stock/Stock Archivé, les autres
 # sur les emplacements virtuels) ; storage_category_id supprimé en v20 ; réservations à vérifier avec les mouvements
 MigrationTable(db_src,db_dst,'stock_quant')
