@@ -811,6 +811,15 @@ where = """
 """%str(modeles)
 ids_pj = MigrationPiecesJointes(db_src,db_dst,where,copier_fichiers=False,garder_ids=True)
 
+# Pièces jointes orphelines (enregistrement supprimé en v14, ex. PDF des factures 2 et 3 d'avril 2021) : supprimées,
+# sinon erreur à la lecture de res_name (contrôle complet d'odoo-maj-auto, 20/12/2026)
+for modele in modeles:
+    table = modele.replace('.','_')
+    cr_dst.execute("delete from ir_attachment a where a.res_model=%s and not exists (select 1 from "+table+" t where t.id=a.res_id)",[modele])
+    if cr_dst.rowcount:
+        print("pièces jointes orphelines supprimées (%s) : %s"%(modele,cr_dst.rowcount))
+cnx_dst.commit()
+
 # Pièce jointe principale des factures (4 571 : leur PDF) ; supprimée en v20 sur les autres modèles
 cr_src.execute("select id, message_main_attachment_id from account_move where message_main_attachment_id is not null")
 execute_values(cr_dst,"update account_move m set message_main_attachment_id=s.attachment_id from (values %s) as s(id, attachment_id) where s.id=m.id",
