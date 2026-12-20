@@ -1004,6 +1004,15 @@ where = """
 """
 ids_pj = MigrationPiecesJointes(db_src,db_dst,where,copier_fichiers=False,garder_ids=True)
 
+# Pièces jointes orphelines (enregistrement supprimé en v16, ex. PDF de l'achat 1 et de la vente 3) : supprimées, sinon
+# erreur à la lecture de res_name (même oubli que la migration ACPL, 20/12/2026) ; les plans et FDS (res_id vide) gardés
+for modele in modeles:
+    table = modele.replace('.','_')
+    cr_dst.execute("delete from ir_attachment a where a.res_model=%s and coalesce(a.res_id,0)<>0 and not exists (select 1 from "+table+" t where t.id=a.res_id)",[modele])
+    if cr_dst.rowcount:
+        print("pièces jointes orphelines supprimées (%s) : %s"%(modele,cr_dst.rowcount))
+cnx_dst.commit()
+
 # Plans et FDS des articles (Many2many) et pièces jointes des exports compta (mêmes ids)
 for table in ['product_template_is_plan_rel','product_template_is_fds_rel','is_export_compta_attachment_rel']:
     MigrationTable(db_src,db_dst,table)
